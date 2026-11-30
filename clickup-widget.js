@@ -13,7 +13,7 @@
  *  3. Erneut in der App starten → Menü mit Vorschau und "Token ändern".
  */
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 // ---------- Einstellungen ----------
 const CONFIG = {
@@ -148,10 +148,10 @@ function dueLabel(ms) {
 // ---------- Widget ----------
 function layout(family) {
   switch (family) {
-    case "small":  return { rows: 6,  font: 11, dateW: 38, list: false, header: 12 };
-    case "medium": return { rows: 6,  font: 12, dateW: 46, list: true,  header: 13 };
-    case "extraLarge": return { rows: 14, font: 13, dateW: 52, list: true, header: 14 };
-    default:       return { rows: 14, font: 13, dateW: 52, list: true,  header: 14 };
+    case "small":  return { rows: 5,  font: 13, dateW: 46, list: false, header: 14 };
+    case "medium": return { rows: 5,  font: 14, dateW: 56, list: true,  header: 15 };
+    case "extraLarge": return { rows: 12, font: 15, dateW: 62, list: true, header: 16 };
+    default:       return { rows: 12, font: 15, dateW: 62, list: true,  header: 16 };
   }
 }
 
@@ -215,7 +215,7 @@ function buildWidget(data, family, note) {
     if (L.list && CONFIG.showListName && task.list) {
       row.addSpacer(6);
       const li = row.addText(task.list);
-      li.font = Font.systemFont(L.font - 3);
+      li.font = Font.systemFont(L.font - 2);
       li.textColor = C.sub;
       li.lineLimit = 1;
     }
