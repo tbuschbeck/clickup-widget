@@ -13,13 +13,16 @@
  *  3. Erneut in der App starten → Menü mit Vorschau und "Token ändern".
  */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
 // ---------- Einstellungen ----------
 const CONFIG = {
   includeSubtasks: true,   // zugewiesene Unteraufgaben anzeigen
   showUndated: true,       // Aufgaben ohne Fälligkeitsdatum am Ende anzeigen
-  showListName: true,      // Listenname in mittel/groß anzeigen
+  showListName: true,      // Listenname in mittel/groß anzeigen (nur bei mehreren Listen)
+  showStatusDot: true,     // farbiger Punkt in ClickUp-Statusfarbe
+  showPriorityFlag: true,  // Flagge bei Priorität "dringend" und "hoch"
+  showTime: true,          // Uhrzeit bei Fälligkeit mit Uhrzeit
   refreshMinutes: 15,      // Wunsch-Intervall (iOS entscheidet letztlich selbst)
   maxPagesPerWorkspace: 5, // je 100 Aufgaben
   openUrl: "https://app.clickup.com", // Tipp auf Widget-Hintergrund
@@ -103,17 +106,25 @@ async function fetchTasks(token) {
           list: t.list ? t.list.name : "",
           status: t.status ? t.status.status : "",
           statusColor: t.status ? t.status.color : null,
+          // ClickUp: 1 = dringend, 2 = hoch, 3 = normal, 4 = niedrig, null = keine
+          priority: t.priority ? Number(t.priority.orderindex || t.priority.id) || null : null,
+          hasTime: t.due_date_time === true,
         });
       }
       if (res.last_page === true || list.length < 100) break;
     }
   }
 
+  // Nach Tag, innerhalb des Tages nach Priorität, dann Uhrzeit, dann Name
+  const prio = t => t.priority || 5;
+  const dayKey = t => { const d = new Date(t.due); d.setHours(0, 0, 0, 0); return d.getTime(); };
   tasks.sort((a, b) => {
-    if (a.due === null && b.due === null) return a.name.localeCompare(b.name, "de");
-    if (a.due === null) return 1;
-    if (b.due === null) return -1;
-    return a.due - b.due;
+    if (a.due === null && b.due !== null) return 1;
+    if (b.due === null && a.due !== null) return -1;
+    if (a.due !== null && b.due !== null && dayKey(a) !== dayKey(b)) return dayKey(a) - dayKey(b);
+    if (prio(a) !== prio(b)) return prio(a) - prio(b);
+    if (a.due !== null && b.due !== null && a.due !== b.due) return a.due - b.due;
+    return a.name.localeCompare(b.name, "de");
   });
   return CONFIG.showUndated ? tasks : tasks.filter(t => t.due !== null);
 }
@@ -133,13 +144,18 @@ function dayDiff(ms) {
   return Math.round((b - a) / 86400000);
 }
 
-function dueLabel(ms) {
+function timeOf(ms) {
+  return new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+}
+
+function dueLabel(ms, hasTime) {
   if (ms === null) return { text: "—", color: C.sub };
   const d = new Date(ms);
   const diff = dayDiff(ms);
   const ddmm = d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+  const withTime = hasTime && CONFIG.showTime;
   if (diff < 0) return { text: diff === -1 ? "gestern" : ddmm, color: C.overdue };
-  if (diff === 0) return { text: "heute", color: C.today };
+  if (diff === 0) return { text: withTime ? timeOf(ms) : "heute", color: C.today };
   if (diff === 1) return { text: "morgen", color: C.text };
   if (diff < 7) return { text: d.toLocaleDateString("de-DE", { weekday: "short" }), color: C.text };
   return { text: ddmm, color: C.sub };
@@ -177,11 +193,26 @@ function sectionColor(b) {
 function showDateFor(task, L) {
   if (!L.sections) return true;
   const b = bucketOf(task.due);
+  if ((b === 1 || b === 2) && task.hasTime && CONFIG.showTime) return true;
   return !(b === 1 || b === 2 || b === 5);
 }
 
+// Label für die Datumsspalte; unter "Morgen" mit Uhrzeit nur die Uhrzeit
+function labelFor(task, L) {
+  if (L.sections && bucketOf(task.due) === 2 && task.hasTime && CONFIG.showTime) {
+    return { text: timeOf(task.due), color: C.text };
+  }
+  return dueLabel(task.due, task.hasTime);
+}
+
+function isFlagged(task) {
+  return CONFIG.showPriorityFlag && (task.priority === 1 || task.priority === 2);
+}
+
 function rowCost(task, L, showDate, showList) {
-  const cpl = showDate ? L.cpl : L.cpl + L.cplNoDate;
+  let cpl = showDate ? L.cpl : L.cpl + L.cplNoDate;
+  if (CONFIG.showStatusDot && task.statusColor) cpl -= 2;
+  if (isFlagged(task)) cpl -= 2;
   const lines = task.name.length > cpl ? 2 : 1;
   return lines + 0.35 + (showList ? 0.75 : 0);
 }
@@ -192,7 +223,7 @@ function addTaskRow(w, task, L, showDate, showList) {
   if (task.url) row.url = task.url;
 
   if (showDate) {
-    const lbl = dueLabel(task.due);
+    const lbl = labelFor(task, L);
     const d = row.addStack();
     d.size = new Size(L.dateW, 0);
     const t = d.addText(lbl.text);
@@ -201,6 +232,22 @@ function addTaskRow(w, task, L, showDate, showList) {
     t.lineLimit = 1;
     t.minimumScaleFactor = 0.7;
     d.addSpacer();
+  }
+
+  if (CONFIG.showStatusDot && task.statusColor) {
+    const dot = row.addText("●");
+    dot.font = Font.systemFont(L.font - 4);
+    dot.textColor = new Color(task.statusColor);
+    row.addSpacer(4);
+  }
+
+  if (isFlagged(task)) {
+    const sym = SFSymbol.named("flag.fill");
+    sym.applyFont(Font.systemFont(L.font - 3));
+    const img = row.addImage(sym.image);
+    img.imageSize = new Size(L.font - 3, L.font - 3);
+    img.tintColor = task.priority === 1 ? C.overdue : C.today;
+    row.addSpacer(4);
   }
 
   const col = row.addStack();
