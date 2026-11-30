@@ -13,7 +13,7 @@
  *  3. Erneut in der App starten → Menü mit Vorschau und "Token ändern".
  */
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 
 // ---------- Einstellungen ----------
 const CONFIG = {
@@ -146,13 +146,76 @@ function dueLabel(ms) {
 }
 
 // ---------- Widget ----------
+// budget = verfügbare Höhe in "Textzeilen" (ohne Kopfzeile), cpl = Zeichen pro Zeile mit Datumsspalte
 function layout(family) {
   switch (family) {
-    case "small":  return { rows: 5,  font: 13, dateW: 46, list: false, header: 14 };
-    case "medium": return { rows: 5,  font: 14, dateW: 56, list: true,  header: 15 };
-    case "extraLarge": return { rows: 12, font: 15, dateW: 62, list: true, header: 16 };
-    default:       return { rows: 12, font: 15, dateW: 62, list: true,  header: 16 };
+    case "small":  return { budget: 6,   font: 13, dateW: 36, header: 14, sections: false, list: false, cpl: 12, cplNoDate: 5 };
+    case "medium": return { budget: 5.5, font: 14, dateW: 44, header: 15, sections: false, list: true,  cpl: 34, cplNoDate: 6 };
+    default:       return { budget: 15,  font: 15, dateW: 46, header: 16, sections: true,  list: true,  cpl: 32, cplNoDate: 6 };
   }
+}
+
+const SECTIONS = ["Überfällig", "Heute", "Morgen", "Nächste Tage", "Später", "Ohne Datum"];
+
+function bucketOf(ms) {
+  if (ms === null) return 5;
+  const d = dayDiff(ms);
+  if (d < 0) return 0;
+  if (d === 0) return 1;
+  if (d === 1) return 2;
+  if (d < 7) return 3;
+  return 4;
+}
+
+function sectionColor(b) {
+  if (b === 0) return C.overdue;
+  if (b === 1) return C.today;
+  return C.sub;
+}
+
+// In Abschnitten "Heute", "Morgen", "Ohne Datum" ist das Datum redundant
+function showDateFor(task, L) {
+  if (!L.sections) return true;
+  const b = bucketOf(task.due);
+  return !(b === 1 || b === 2 || b === 5);
+}
+
+function rowCost(task, L, showDate, showList) {
+  const cpl = showDate ? L.cpl : L.cpl + L.cplNoDate;
+  const lines = task.name.length > cpl ? 2 : 1;
+  return lines + 0.35 + (showList ? 0.75 : 0);
+}
+
+function addTaskRow(w, task, L, showDate, showList) {
+  const row = w.addStack();
+  row.topAlignContent();
+  if (task.url) row.url = task.url;
+
+  if (showDate) {
+    const lbl = dueLabel(task.due);
+    const d = row.addStack();
+    d.size = new Size(L.dateW, 0);
+    const t = d.addText(lbl.text);
+    t.font = Font.mediumSystemFont(L.font - 1);
+    t.textColor = lbl.color;
+    t.lineLimit = 1;
+    t.minimumScaleFactor = 0.7;
+    d.addSpacer();
+  }
+
+  const col = row.addStack();
+  col.layoutVertically();
+  const n = col.addText(task.name);
+  n.font = Font.systemFont(L.font);
+  n.textColor = C.text;
+  n.lineLimit = 2;
+  if (showList) {
+    const li = col.addText(task.list);
+    li.font = Font.systemFont(L.font - 3);
+    li.textColor = C.sub;
+    li.lineLimit = 1;
+  }
+  row.addSpacer();
 }
 
 function buildWidget(data, family, note) {
@@ -164,6 +227,8 @@ function buildWidget(data, family, note) {
 
   const tasks = data ? data.tasks : [];
   const overdue = tasks.filter(t => t.due !== null && dayDiff(t.due) < 0).length;
+  // Listenname nur, wenn die Aufgaben aus mehr als einer Liste kommen
+  const showList = L.list && CONFIG.showListName && new Set(tasks.map(t => t.list)).size > 1;
 
   // Kopfzeile
   const head = w.addStack();
@@ -191,43 +256,39 @@ function buildWidget(data, family, note) {
     t.textColor = C.sub;
   }
 
-  const shown = tasks.slice(0, L.rows - (tasks.length > L.rows ? 1 : 0));
-  for (const task of shown) {
-    const row = w.addStack();
-    row.centerAlignContent();
-    if (task.url) row.url = task.url;
+  // So viele Aufgaben wie in die Höhe passen (Platz für Fußzeile reservieren)
+  let used = 0;
+  let shown = 0;
+  let currentBucket = -1;
+  const footerReserve = 0.9;
+  for (const task of tasks) {
+    const showDate = showDateFor(task, L);
+    const b = bucketOf(task.due);
+    const needsHeader = L.sections && b !== currentBucket;
+    const cost = rowCost(task, L, showDate, showList) + (needsHeader ? 1.2 : 0);
+    const isLast = shown === tasks.length - 1;
+    if (used + cost > L.budget - (isLast ? 0 : footerReserve)) break;
 
-    const lbl = dueLabel(task.due);
-    const dStack = row.addStack();
-    dStack.size = new Size(L.dateW, 0);
-    const dt = dStack.addText(lbl.text);
-    dt.font = Font.mediumMonospacedSystemFont(L.font - 1);
-    dt.textColor = lbl.color;
-    dt.lineLimit = 1;
-    dStack.addSpacer();
-
-    const name = row.addText(task.name);
-    name.font = Font.systemFont(L.font);
-    name.textColor = C.text;
-    name.lineLimit = 1;
-
-    row.addSpacer();
-    if (L.list && CONFIG.showListName && task.list) {
-      row.addSpacer(6);
-      const li = row.addText(task.list);
-      li.font = Font.systemFont(L.font - 2);
-      li.textColor = C.sub;
-      li.lineLimit = 1;
+    if (needsHeader) {
+      if (currentBucket !== -1) w.addSpacer(4);
+      const h = w.addText(SECTIONS[b]);
+      h.font = Font.semiboldSystemFont(L.font - 3);
+      h.textColor = sectionColor(b);
+      w.addSpacer(2);
+      currentBucket = b;
     }
-    w.addSpacer(3);
+    addTaskRow(w, task, L, showDate, showList);
+    w.addSpacer(5);
+    used += cost;
+    shown++;
   }
 
   w.addSpacer();
 
   // Fußzeile
   const foot = w.addStack();
-  if (tasks.length > shown.length) {
-    const more = foot.addText("+ " + (tasks.length - shown.length) + " weitere");
+  if (tasks.length > shown) {
+    const more = foot.addText("+ " + (tasks.length - shown) + " weitere");
     more.font = Font.systemFont(L.font - 3);
     more.textColor = C.sub;
   }
